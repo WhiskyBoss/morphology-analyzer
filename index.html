@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<atem:parameter name="text"><!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>形態學分析器 Morphology Analyzer</title>
+<style>
+:root{--bg:#12101c;--card:#1d1a2e;--card2:#282240;--ink:#f1eef8;--mut:#aca3c4;--acc:#ff9e6e;--acc2:#8be0d4;--line:#3a3358}
+*{box-sizing:border-box}body{margin:0;font-family:system-ui,-apple-system,"Segoe UI","Noto Sans TC",sans-serif;background:linear-gradient(160deg,#12101c,#1e1836 60%,#2a1e42);color:var(--ink);line-height:1.55}
+header{padding:28px 18px 8px;max-width:1080px;margin:auto}h1{margin:0;font-size:clamp(1.5rem,4.5vw,2.4rem)}h1 .en{color:var(--acc);font-size:.6em;display:block;letter-spacing:.04em}
+.sub{color:var(--mut);max-width:800px}main{max-width:1080px;margin:auto;padding:14px 18px 30px;display:grid;gap:16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:18px;box-shadow:0 8px 24px rgba(0,0,0,.25)}
+h2{margin:0 0 10px;font-size:1.15rem}h2 .tag{font-size:.72rem;color:#1c0e04;background:var(--acc);border-radius:99px;padding:2px 9px;vertical-align:middle;margin-left:6px}
+.grid{display:grid;gap:16px}@media(min-width:860px){.grid2{grid-template-columns:1fr 1fr}.grid3{grid-template-columns:repeat(3,1fr)}}
+label{display:block;font-size:.86rem;color:var(--mut);margin:10px 0 3px}
+input,select,button{font:inherit}input[type=text],select{width:100%;padding:10px;border-radius:10px;border:1px solid var(--line);background:#16122a;color:var(--ink)}
+button{background:var(--acc);color:#1c0e04;border:0;border-radius:10px;padding:10px 16px;font-weight:700;cursor:pointer;margin:10px 6px 0 0}
+button.ghost{background:var(--card2);color:var(--ink);border:1px solid var(--line);padding:6px 12px;font-weight:400}
+.big{font-size:2rem;font-weight:800;color:var(--acc2);word-break:break-all}
+table{width:100%;border-collapse:collapse;font-size:.9rem}th,td{padding:6px;border-bottom:1px solid var(--line);text-align:left}
+.note{color:var(--mut);font-size:.88rem}code{background:#120e24;padding:1px 6px;border-radius:6px}
+.analysis{background:var(--card2);border-radius:12px;padding:12px;margin:10px 0}
+footer{max-width:1080px;margin:auto;padding:0 18px 34px;color:var(--mut);font-size:.85rem}
+.scroll{overflow:auto}
+</style>
+</head>
+<body>
+<header>
+<h1>形態學分析器<span class="en">MORPHOLOGY ANALYZER · FINITE-STATE TRANSDUCER (FST)</span></h1>
+<p class="sub">以<b>有限狀態轉換器合成</b>實作黏著語（土耳其語式教學模型）的詞形變化：詞彙 FST ∘ 元音和諧 ∘ 子音弱化 ∘ 清濁同化 ∘ 緩衝子音插入。同一台合成 FST 正向<b>生成</b>、反轉後<b>分析</b>，歧義詞形會列出全部分析。</p>
+</header>
+<main>
+<section class="card">
+<h2>① 生成 Generation <span class="tag">詞彙形式 → 表層形式</span></h2>
+<div class="grid grid2">
+<div>
+<label>詞根 Root<select id="rootSel"></select></label>
+<div id="nounOpts">
+<label><input type="checkbox" id="plChk" style="width:auto"> 複數 -lAr（+Pl）</label>
+<label>所有格 Possessive<select id="possSel">
+<option value="">（無）</option><option value="Poss1sg">我的 -(I)m</option><option value="Poss2sg">你的 -(I)n</option>
+<option value="Poss3sg">他的 -(s)I</option><option value="Poss1pl">我們的 -(I)mIz</option>
+<option value="Poss2pl">你們的 -(I)nIz</option><option value="Poss3pl">他們的 -lArI</option></select></label>
+<label>格 Case<select id="caseSel">
+<option value="">（主格，無後綴）</option><option value="Loc">位格 -DA（在…）</option>
+<option value="Abl">奪格 -DAn（從…）</option><option value="Dat">與格 -(y)A（到…）</option>
+<option value="Acc">賓格 -(y)I（把…）</option><option value="Gen">屬格 -(n)In（…的）</option></select></label>
+</div>
+<div id="verbOpts" style="display:none">
+<label><input type="checkbox" id="negChk" style="width:auto"> 否定 -mA（+Neg）</label>
+<label>時態 Tense<select id="tenseSel"><option value="Past">過去式 -DI</option><option value="Pres">現在進行 -(I)yor</option></select></label>
+<label>人稱 Person<select id="personSel">
+<option value="P1sg">我</option><option value="P2sg">你</option><option value="P3sg">他</option>
+<option value="P1pl">我們</option><option value="P2pl">你們</option><option value="P3pl">他們</option></select></label>
+</div>
+<button id="genBtn">生成</button>
+</div>
+<div>
+<div class="note">表層形式</div><div class="big" id="genOut">—</div>
+<p class="note" id="genLex"></p>
+<table><thead><tr><th>合成階段</th><th>中間形式</th></tr></thead><tbody id="derivBody"></tbody></table>
+</div>
+</div>
+</section>
+
+<section class="card">
+<h2>② 分析 Analysis <span class="tag">表層形式 → 詞彙形式（FST 反轉）</span></h2>
+<label>輸入詞形<input type="text" id="analyzeIn" value="evleri"></label>
+<button id="analyzeBtn">分析</button>
+<span id="examples"></span>
+<div id="analyzeOut"></div>
+<p class="note">試試 <code>evleri</code>：複數+賓格、第三人稱複數所有格、複數+第三人稱單數所有格同形——三種分析都成立，這正是形態歧義。</p>
+</section>
+
+<div class="grid grid2">
+<section class="card">
+<h2>FST 合成統計</h2>
+<table><thead><tr><th>轉換器</th><th>狀態</th><th>轉移</th></tr></thead><tbody id="fstStats"></tbody></table>
+<p class="note">合成（composition）以乘積狀態 (q₁,q₂) 進行，A 的輸出符號須與 B 的輸入符號相符；ε 轉移在任一側都可單獨前進。合成後是一台單一轉換器，生成與分析共用。</p>
+</section>
+<section class="card">
+<h2>雙層形態規則</h2>
+<p class="note"><b>元音和諧</b>：大寫 archiphoneme <code>A</code>→a/e（依前一元音前/後），<code>I</code>→ı/i/u/ü（再分圓唇與否）。狀態 = 最近一個元音的類別。</p>
+<p class="note"><b>子音弱化</b>：詞彙層把詞根尾 p/t/k/ç 標記為大寫 archiphoneme P/T/K/Ç（詞根內部的同字母不受影響），在元音前濁化（kitaP+I → kitabı、ağaÇ+A → ağaca），子音前還原。需「延遲一符號」的緩衝狀態看下一個符號。</p>
+<p class="note"><b>清濁同化</b>：<code>D</code> 在清子音後 → t，否則 → d（ağaç+DA → ağaçta、ev+DA → evde）。</p>
+<p class="note"><b>緩衝子音</b>：<code>Y/S/Ň</code> 在元音後實現為 y/s/n，子音後刪除（su+YA → suya、ev+YA → eve）；詞素邊界 <code>+</code> 刪除。</p>
+</section>
+</div>
+
+<section class="card">
+<h2>詞彙表 Lexicon</h2>
+<div class="scroll"><table><thead><tr><th>詞根</th><th>詞類</th><th>中文釋義</th></tr></thead><tbody id="lexBody"></tbody></table></div>
+</section>
+</main>
+<footer>
+<p><strong>免責聲明：</strong>本網站為非營利教育用途之教學模型／示意工具：土耳其語式形態為大幅簡化（未涵蓋所有格後緩衝 n、不規則詞如 su 的屬格等），不應作為語言學習或翻譯的權威依據。</p>
+</footer>
+<script>
+'use strict';
+/* ================= generic FST ================= */
+function makeFST(transitions,start,finals){
+  const states=new Set([start]);
+  transitions.forEach(t=>{ states.add(t.from); states.add(t.to); });
+  finals.forEach(f=>states.add(f));
+  return {transitions:transitions,start:start,finals:new Set(finals),states:states};
+}
+function byFrom(fst){
+  if(fst._byFrom)return fst._byFrom;
+  const m=new Map();
+  fst.transitions.forEach(t=>{ if(!m.has(t.from))m.set(t.from,[]); m.get(t.from).push(t); });
+  fst._byFrom=m; return m;
+}
+// composition A∘B: feed A's output into B. Product states "a|b".
+function compose(A,B){
+  const aBy=byFrom(A), bBy=byFrom(B);
+  const start=A.start+'|'+B.start;
+  const seen=new Set([start]), queue=[[A.start,B.start]], transitions=[], finals=[];
+  const tSeen=new Set();
+  function addTrans(from,to,inp,out){
+    const key=from+'\u0001'+to+'\u0001'+inp+'\u0001'+out;
+    if(tSeen.has(key))return; tSeen.add(key);
+    transitions.push({from:from,to:to,in:inp,out:out});
+  }
+  function enqueue(a,b){
+    const key=a+'|'+b;
+    if(!seen.has(key)){ seen.add(key); queue.push([a,b]); }
+  }
+  while(queue.length){
+    const pair=queue.shift(), a=pair[0], b=pair[1], from=a+'|'+b;
+    if(A.finals.has(a)&&B.finals.has(b))finals.push(from);
+    const aTrans=aBy.get(a)||[], bTrans=bBy.get(b)||[];
+    aTrans.forEach(function(ta){
+      if(ta.out===null){ addTrans(from,ta.to+'|'+b,ta.in,null); enqueue(ta.to,b); }
+    });
+    bTrans.forEach(function(tb){
+      if(tb.in===null){ addTrans(from,a+'|'+tb.to,null,tb.out); enqueue(a,tb.to); }
+    });
+    aTrans.forEach(function(ta){
+      if(ta.out===null)return;
+      bTrans.forEach(function(tb){
+        if(tb.in===ta.out){ addTrans(from,ta.to+'|'+tb.to,ta.in,tb.out); enqueue(ta.to,tb.to); }
+      });
+    });
+  }
+  return makeFST(transitions,start,finals);
+}
+function invert(fst){
+  return makeFST(fst.transitions.map(t=>({from:t.from,to:t.to,in:t.out,out:t.in})),
+    fst.start,Array.from(fst.finals));
+}
+// apply transducer to input symbol array; returns up to `limit` output symbol arrays
+function applyFST(fst,input,limit){
+  limit=limit||50;
+  const by=byFrom(fst), results=[], seen=new Set();
+  let steps=0;
+  (function dfs(state,pos,out){
+    if(results.length>=limit||++steps>200000)return;
+    const key=state+'\u0001'+pos+'\u0001'+out.join('\u0001');
+    if(seen.has(key))return; seen.add(key);
+    if(pos===input.length&&fst.finals.has(state)){
+      results.push(out.slice());
+      if(results.length>=limit)return;
+    }
+    (by.get(state)||[]).forEach(function(t){
+      if(t.in===null)dfs(t.to,pos,t.out===null?out:out.concat([t.out]));
+      else if(pos<input.length&&input[pos]===t.in)
+        dfs(t.to,pos+1,t.out===null?out:out.concat([t.out]));
+    });
+  })(fst.start,0,[]);
+  return results;
+}
+
+/* ================= phonology ================= */
+const VOWELS=['a','e','ı','i','o','ö','u','ü'];
+const BACK=new Set(['a','ı','o','u']), ROUND=new Set(['o','ö','u','ü']);
+const VOICELESS=new Set(['p','ç','t','k','f','s','ş','h']);
+const VOICED=new Set(['b','c','d','g','ğ','j','l','m','n','r','v','y','z']);
+const LETTERS=['a','b','c','ç','d','e','f','g','ğ','h','ı','i','j','k','l','m','n','o','ö','p','r','s','ş','t','u','ü','v','y','z'];
+function vowelClass(v){ return (BACK.has(v)?'back':'front')+'-'+(ROUND.has(v)?'round':'unround'); }
+const I_MAP={'back-unround':'ı','back-round':'u','front-unround':'i','front-round':'ü','none':'i'};
+
+function harmonyFST(){
+  // state = last-vowel class + whether previous symbol was a vowel (for I-deletion:
+  // kapı+(I)m -> kapım, oku+(I)yor -> okuyor, but ev+(I)m -> evim)
+  const classes=['back-unround','back-round','front-unround','front-round'];
+  const states=['none'].concat(classes.flatMap(c=>[c+'|V',c+'|C']));
+  const alphabet=LETTERS.concat(['A','I','D','Y','S','Ň','P','T','K','Ç','+','#']);
+  const trans=[];
+  states.forEach(function(st){
+    const cls=st==='none'?'none':st.split('|')[0];
+    const prevVowel=st.endsWith('|V');
+    alphabet.forEach(function(sym){
+      if(VOWELS.indexOf(sym)>=0)trans.push({from:st,to:vowelClass(sym)+'|V',in:sym,out:sym});
+      else if(sym==='A'){ const out=cls.indexOf('back')===0?'a':'e';
+        trans.push({from:st,to:vowelClass(out)+'|V',in:'A',out:out}); }
+      else if(sym==='I'){
+        if(prevVowel)trans.push({from:st,to:st,in:'I',out:null}); // vowel-final stem: I drops
+        else { const out=I_MAP[cls];
+          trans.push({from:st,to:vowelClass(out)+'|V',in:'I',out:out}); }
+      }
+      else if(sym==='+'||sym==='#')trans.push({from:st,to:st,in:sym,out:sym}); // boundary transparent
+      else trans.push({from:st,to:cls==='none'?'none':cls+'|C',in:sym,out:sym});
+    });
+  });
+  return makeFST(trans,'none',states);
+}
+function lenitionFST(){
+  const PENDING={P:'b',T:'d',K:'ğ',Ç:'c'}; const PLAIN={P:'p',T:'t',K:'k',Ç:'ç'};
+  const alphabet=LETTERS.concat(['D','Y','S','Ň','P','T','K','Ç','+','#']);
+  const trans=[];
+  alphabet.forEach(function(sym){
+    if(PENDING[sym])trans.push({from:'none',to:'pend:'+sym,in:sym,out:null});
+    else trans.push({from:'none',to:'none',in:sym,out:sym});
+    // emit-state: flush the buffered symbol
+    if(PENDING[sym])trans.push({from:'emit:'+sym,to:'pend:'+sym,in:null,out:null});
+    else trans.push({from:'emit:'+sym,to:'none',in:null,out:sym});
+  });
+  Object.keys(PENDING).forEach(function(c){
+    alphabet.forEach(function(sym){
+      if(sym==='+'||sym==='Y'||sym==='S'||sym==='Ň'){
+        trans.push({from:'pend:'+c,to:'pend:'+c,in:sym,out:null}); // look across boundary/buffer
+      } else {
+        const out=VOWELS.indexOf(sym)>=0?PENDING[c]:PLAIN[c];
+        trans.push({from:'pend:'+c,to:'emit:'+sym,in:sym,out:out});
+      }
+    });
+  });
+  return makeFST(trans,'none',['none']);
+}
+function voicingFST(){
+  const states=['start','vowel','voiced','voiceless'];
+  const alphabet=LETTERS.concat(['D','Y','S','Ň','P','T','K','Ç','+','#']);
+  const trans=[];
+  states.forEach(function(st){
+    alphabet.forEach(function(sym){
+      if(sym==='D'){ const out=st==='voiceless'?'t':'d';
+        trans.push({from:st,to:out==='t'?'voiceless':'voiced',in:'D',out:out}); }
+      else if(VOWELS.indexOf(sym)>=0)trans.push({from:st,to:'vowel',in:sym,out:sym});
+      else if(VOICELESS.has(sym))trans.push({from:st,to:'voiceless',in:sym,out:sym});
+      else if(VOICED.has(sym))trans.push({from:st,to:'voiced',in:sym,out:sym});
+      else trans.push({from:st,to:st,in:sym,out:sym}); // Y S Ň + #
+    });
+  });
+  return makeFST(trans,'start',states);
+}
+function bufferFST(){
+  const alphabet=LETTERS.concat(['Y','S','Ň','+','#']);
+  const trans=[];
+  ['prevVowel','prevOther'].forEach(function(st){
+    alphabet.forEach(function(sym){
+      if(sym==='Y'||sym==='S'||sym==='Ň'){
+        const realized={Y:'y',S:'s',Ň:'n'}[sym];
+        trans.push({from:st,to:'prevOther',in:sym,out:st==='prevVowel'?realized:null});
+      } else if(sym==='+'||sym==='#'){
+        trans.push({from:st,to:st,in:sym,out:null});
+      } else if(VOWELS.indexOf(sym)>=0){
+        trans.push({from:st,to:'prevVowel',in:sym,out:sym});
+      } else {
+        trans.push({from:st,to:'prevOther',in:sym,out:sym});
+      }
+    });
+  });
+  return makeFST(trans,'prevOther',['prevVowel','prevOther']);
+}
+
+/* ================= lexicon ================= */
+const LEXICON=[
+  {root:'ev',cat:'N',gloss:'房子'},{root:'kitap',cat:'N',gloss:'書'},
+  {root:'ağaç',cat:'N',gloss:'樹'},{root:'su',cat:'N',gloss:'水'},
+  {root:'okul',cat:'N',gloss:'學校'},{root:'göz',cat:'N',gloss:'眼睛'},
+  {root:'deniz',cat:'N',gloss:'海'},{root:'köprü',cat:'N',gloss:'橋'},
+  {root:'kapı',cat:'N',gloss:'門'},{root:'kedi',cat:'N',gloss:'貓'},
+  {root:'gel',cat:'V',gloss:'來'},{root:'oku',cat:'V',gloss:'讀'},
+  {root:'yaz',cat:'V',gloss:'寫'},{root:'gör',cat:'V',gloss:'看見'},
+  {root:'iç',cat:'V',gloss:'喝'}
+];
+const NOUN_SUFFIXES={
+  Pl:['+','l','A','r'],
+  Poss1sg:['+','I','m'],Poss2sg:['+','I','n'],Poss3sg:['+','S','I'],
+  Poss1pl:['+','I','m','I','z'],Poss2pl:['+','I','n','I','z'],Poss3pl:['+','l','A','r','I'],
+  Loc:['+','D','A'],Abl:['+','D','A','n'],Dat:['+','Y','A'],Acc:['+','Y','I'],Gen:['+','Ň','I','n']
+};
+function lexiconFST(){
+  let counter=0; const trans=[];
+  const newState=()=>'q'+(++counter);
+  const start='q0';
+  function chain(from,pairs){
+    let cur=from;
+    pairs.forEach(function(pr,i){
+      const nxt=i===pairs.length-1?null:newState();
+      trans.push({from:cur,to:nxt,in:pr[0],out:pr[1]});
+      cur=nxt;
+    });
+    return cur;
+  }
+  // suffix branch: input tag, output symbol sequence; returns end state (fresh)
+  function suffixBranch(from,tag,outSymbols){
+    const end=newState();
+    let cur=from;
+    outSymbols.forEach(function(sym,i){
+      const nxt=i===outSymbols.length-1?end:newState();
+      trans.push({from:cur,to:nxt,in:i===0?tag:null,out:sym});
+      cur=nxt;
+    });
+    return end;
+  }
+  function skip(from,to){ trans.push({from:from,to:to,in:null,out:null}); }
+  // noun template states
+  const nStem=newState(), nAfterPl=newState(), nAfterPoss=newState(), nEnd=newState();
+  skip(nStem,nAfterPl); skip(nAfterPl,nAfterPoss); skip(nAfterPoss,nEnd);
+  const plEnd=suffixBranch(nStem,'+Pl',NOUN_SUFFIXES.Pl); skip(plEnd,nAfterPl);
+  ['Poss1sg','Poss2sg','Poss3sg','Poss1pl','Poss2pl','Poss3pl'].forEach(function(tag){
+    skip(suffixBranch(nAfterPl,'+'+tag,NOUN_SUFFIXES[tag]),nAfterPoss);
+  });
+  ['Loc','Abl','Dat','Acc','Gen'].forEach(function(tag){
+    skip(suffixBranch(nAfterPoss,'+'+tag,NOUN_SUFFIXES[tag]),nEnd);
+  });
+  // verb template states
+  const vStem=newState(), vPast=newState(), vPres=newState(), vEnd=newState();
+  // tense directly
+  skip(suffixBranch(vStem,'+Past',['+','D','I']),vPast);
+  skip(suffixBranch(vStem,'+Pres',['+','I','y','o','r']),vPres);
+  // negation: form depends on following tense (two paths, disambiguated by tense tag)
+  const negPast=suffixBranch(vStem,'+Neg',['+','m','A']);
+  skip(suffixBranch(negPast,'+Past',['+','D','I']),vPast);
+  const negPres=suffixBranch(vStem,'+Neg',['+','m']);
+  skip(suffixBranch(negPres,'+Pres',['+','I','y','o','r']),vPres);
+  const PAST_PERSON={P1sg:['m'],P2sg:['n'],P1pl:['k'],P2pl:['n','I','z'],P3pl:['l','A','r']};
+  const PRES_PERSON={P1sg:['I','m'],P2sg:['s','I','n'],P1pl:['I','z'],P2pl:['s','I','n','I','z'],P3pl:['l','A','r']};
+  Object.keys(PAST_PERSON).forEach(tag=>skip(suffixBranch(vPast,'+'+tag,PAST_PERSON[tag]),vEnd));
+  Object.keys(PRES_PERSON).forEach(tag=>skip(suffixBranch(vPres,'+'+tag,PRES_PERSON[tag]),vEnd));
+  // 3sg person is a zero exponent: tag consumed, nothing emitted (person is obligatory)
+  trans.push({from:vPast,to:vEnd,in:'+P3sg',out:null});
+  trans.push({from:vPres,to:vEnd,in:'+P3sg',out:null});
+  // roots converge onto category stem states
+  LEXICON.forEach(function(entry){
+    let cur=start;
+    const chars=Array.from(entry.root);
+    const ARCHI={p:'P',t:'T',k:'K',ç:'Ç'};
+    chars.forEach(function(ch,i){
+      const nxt=newState();
+      const out=(i===chars.length-1&&ARCHI[ch])?ARCHI[ch]:ch; // stem-final archiphoneme
+      trans.push({from:cur,to:nxt,in:ch,out:out}); cur=nxt;
+    });
+    trans.push({from:cur,to:entry.cat==='N'?nStem:vStem,in:'+'+entry.cat,out:null});
+  });
+  const final=newState();
+  trans.push({from:nEnd,to:final,in:'#',out:'#'});
+  trans.push({from:vEnd,to:final,in:'#',out:'#'});
+  // bare root (no suffix) also reaches end via skips already
+  return makeFST(trans,start,[final]);
+}
+
+/* ================= pipeline ================= */
+function buildPipeline(){
+  const lex=lexiconFST(), harm=harmonyFST(), len=lenitionFST(), voi=voicingFST(), buf=bufferFST();
+  const s1=compose(lex,harm);
+  const s2=compose(s1,len);
+  const s3=compose(s2,voi);
+  const full=compose(s3,buf);
+  return {lexicon:lex,harmony:harm,lenition:len,voicing:voi,buffer:buf,
+    stages:[
+      {name:'詞彙 FST',fst:lex},{name:'∘ 元音和諧',fst:s1},
+      {name:'∘ 子音弱化',fst:s2},{name:'∘ 清濁同化',fst:s3},
+      {name:'∘ 緩衝子音（完整）',fst:full}],
+    full:full, inverted:invert(full)};
+}
+const PIPE=buildPipeline();
+function lexicalSymbols(root,features){
+  return Array.from(root).concat(features.map(f=>'+'+f),['#']);
+}
+function generate(root,features){
+  const outs=applyFST(PIPE.full,lexicalSymbols(root,features),20);
+  return Array.from(new Set(outs.map(o=>o.join(''))));
+}
+function derivation(root,features){
+  const input=lexicalSymbols(root,features);
+  return PIPE.stages.map(function(stage){
+    const outs=applyFST(stage.fst,input,20);
+    const forms=Array.from(new Set(outs.map(o=>o.join('').replace(/#/g,''))));
+    return {stage:stage.name, forms:forms};
+  });
+}
+function analyze(surface){
+  const outs=applyFST(PIPE.inverted,Array.from(String(surface).trim().toLowerCase()),100);
+  const seen=new Set(), results=[];
+  outs.forEach(function(symbols){
+    const hashAt=symbols.indexOf('#');
+    if(hashAt>=0&&hashAt!==symbols.length-1)return; // # only word-final
+    const syms=symbols.filter(s=>s!=='#');
+    const firstTag=syms.findIndex(s=>s[0]==='+');
+    if(firstTag<0)return;
+    const root=syms.slice(0,firstTag).join('');
+    const tags=syms.slice(firstTag).map(s=>s.slice(1));
+    const entry=LEXICON.find(e=>e.root===root);
+    if(!entry||entry.cat!==tags[0])return;
+    const key=root+'|'+tags.join('+');
+    if(seen.has(key))return; seen.add(key);
+    results.push({root:root,gloss:entry.gloss,cat:entry.cat,tags:tags,
+      lexical:root+tags.map(t=>'+'+t).join('')});
+  });
+  return results;
+}
+const TAG_ZH={N:'名詞',V:'動詞',Pl:'複數',Poss1sg:'我的',Poss2sg:'你的',Poss3sg:'他的',
+  Poss1pl:'我們的',Poss2pl:'你們的',Poss3pl:'他們的',Loc:'位格',Abl:'奪格',Dat:'與格',
+  Acc:'賓格',Gen:'屬格',Neg:'否定',Past:'過去式',Pres:'現在進行',
+  P1sg:'我',P2sg:'你',P3sg:'他',P1pl:'我們',P2pl:'你們',P3pl:'他們'};
+
+/* ================= UI ================= */
+const $=id=>document.getElementById(id);
+const state={generated:null,analyses:null};
+function esc(s){ return String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;'); }
+function currentFeatures(){
+  const entry=LEXICON.find(e=>e.root===$('rootSel').value);
+  if(entry.cat==='N'){
+    const f=['N'];
+    if($('plChk').checked)f.push('Pl');
+    if($('possSel').value)f.push($('possSel').value);
+    if($('caseSel').value)f.push($('caseSel').value);
+    return f;
+  }
+  const f=['V'];
+  if($('negChk').checked)f.push('Neg');
+  f.push($('tenseSel').value);
+  f.push($('personSel').value);
+  return f;
+}
+function runGenerate(){
+  const root=$('rootSel').value, features=currentFeatures();
+  const outs=generate(root,features);
+  state.generated=outs;
+  $('genOut').textContent=outs.length?outs.join(' / '):'（無法生成）';
+  const entry=LEXICON.find(e=>e.root===root);
+  $('genLex').textContent='詞彙形式：'+root+features.map(f=>'+'+f).join('')+
+    '（'+entry.gloss+'；'+features.map(f=>TAG_ZH[f]||f).join(' + ')+'）';
+  $('derivBody').innerHTML=derivation(root,features).map(function(d){
+    return '<tr><td>'+esc(d.stage)+'</td><td><code>'+esc(d.forms.join(' / ')||'—')+'</code></td></tr>';
+  }).join('');
+}
+function runAnalyze(){
+  const word=$('analyzeIn').value;
+  const res=analyze(word); state.analyses=res;
+  $('analyzeOut').innerHTML=res.length?res.map(function(a,i){
+    return '<div class="analysis"><b>分析 '+(i+1)+'：'+esc(a.lexical)+'</b> — '+
+      esc(a.root)+'「'+esc(a.gloss)+'」+ '+a.tags.map(t=>esc(TAG_ZH[t]||t)).join(' + ')+'</div>';
+  }).join(''):'<p class="note">查無分析：此詞形不在教學詞彙表／模板涵蓋範圍內。</p>';
+}
+function syncCategory(){
+  const entry=LEXICON.find(e=>e.root===$('rootSel').value);
+  $('nounOpts').style.display=entry.cat==='N'?'':'none';
+  $('verbOpts').style.display=entry.cat==='V'?'':'none';
+  runGenerate();
+}
+function init(){
+  $('rootSel').innerHTML=LEXICON.map(e=>'<option value="'+e.root+'">'+e.root+'（'+e.gloss+'，'+(e.cat==='N'?'名詞':'動詞')+'）</option>').join('');
+  $('lexBody').innerHTML=LEXICON.map(e=>'<tr><td><b>'+e.root+'</b></td><td>'+(e.cat==='N'?'名詞':'動詞')+'</td><td>'+e.gloss+'</td></tr>').join('');
+  const ruleRows=[['詞彙 FST',PIPE.lexicon],['元音和諧',PIPE.harmony],['子音弱化',PIPE.lenition],
+    ['清濁同化',PIPE.voicing],['緩衝子音',PIPE.buffer]];
+  $('fstStats').innerHTML=ruleRows.concat(PIPE.stages.slice(1).map(s=>[s.name,s.fst]))
+    .map(function(r){ return '<tr><td>'+esc(r[0])+'</td><td>'+r[1].states.size+'</td><td>'+r[1].transitions.length+'</td></tr>'; }).join('');
+  $('examples').innerHTML=['evlerde','kitabı','ağaçta','suya','okudum','gelmiyorum','köprüde','xyz']
+    .map(w=>'<button class="ghost exBtn" data-w="'+w+'">'+w+'</button>').join('');
+  document.querySelectorAll('.exBtn').forEach(b=>b.addEventListener('click',()=>{
+    $('analyzeIn').value=b.dataset.w; runAnalyze();
+  }));
+  $('rootSel').addEventListener('change',syncCategory);
+  ['plChk','possSel','caseSel','negChk','tenseSel','personSel'].forEach(id=>$(id).addEventListener('change',runGenerate));
+  $('genBtn').addEventListener('click',runGenerate);
+  $('analyzeBtn').addEventListener('click',runAnalyze);
+  $('plChk').checked=true; $('caseSel').value='Loc';
+  syncCategory(); runAnalyze();
+}
+window.__app={makeFST:makeFST,compose:compose,invert:invert,applyFST:applyFST,
+  harmonyFST:harmonyFST,lenitionFST:lenitionFST,voicingFST:voicingFST,bufferFST:bufferFST,
+  lexiconFST:lexiconFST,buildPipeline:buildPipeline,generate:generate,analyze:analyze,
+  derivation:derivation,lexicalSymbols:lexicalSymbols,LEXICON:LEXICON,PIPE:PIPE,state:state};
+init();
+</script>
+</body>
+</html>
+</atem:parameter>
+</atem:invoke>
+</atem:function_calls>
